@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import json
+import shutil
 from collections.abc import Callable
 
-from .. import ffmpeg, paths, settings
+from .. import ffmpeg, jobs, ops, paths, settings
 
 _config_resolver: Callable[[], dict] = lambda: {}  # noqa: E731
 
@@ -36,7 +37,7 @@ def av_info(_args: dict) -> str:
         "read_roots": rs["read"],
         "write_roots": rs["write"],
         "limits": limits(),
-        "running_jobs": [],
+        "running_jobs": jobs.running_jobs(),
     })
 
 
@@ -44,6 +45,51 @@ def av_probe(args: dict) -> str:
     real = paths.resolve_input(args.get("path"), "path")
     doc = ffmpeg.probe(real)
     return _dump({"path": real, "summary": ffmpeg.summarize(doc), "ffprobe": doc})
+
+
+def _job_tool(name: str):
+    """Wrap an op builder as a handler: resolve the output, start a detached job, wait wait_s."""
+    builder = getattr(ops, name.removeprefix("av_"))
+
+    def handler(args: dict) -> str:
+        wait_s = jobs.clamp_wait(args.get("wait_s"))
+        lim = limits()
+        final = paths.resolve_output(args.get("output"), bool(args.get("overwrite", False)))
+        job_id = jobs.new_job_id()
+        jdir = jobs.jobs_root() / job_id
+        try:
+            jdir.mkdir(parents=True)
+            partial = jobs.partial_path(final, job_id)  # ffmpeg writes here; the runner renames on success
+            plan = builder(args, partial, lim, str(jdir)) if name == "av_concat" else builder(args, partial, lim)
+            jobs.start(name, job_id, final, bool(args.get("overwrite", False)), plan, lim)
+        except (ops.ArgError, jobs.JobError) as exc:
+            shutil.rmtree(jdir, ignore_errors=True)
+            raise ToolError(str(exc)) from exc
+        except Exception:
+            shutil.rmtree(jdir, ignore_errors=True)
+            raise
+        return _dump(jobs.wait(job_id, wait_s))
+
+    return handler
+
+
+def av_job_status(args: dict) -> str:
+    try:
+        return _dump(jobs.wait(args.get("job_id"), jobs.clamp_wait(args.get("wait_s") or 0)))
+    except jobs.JobError as exc:
+        raise ToolError(str(exc)) from exc
+
+
+def av_job_cancel(args: dict) -> str:
+    try:
+        return _dump(jobs.cancel(args.get("job_id")))
+    except jobs.JobError as exc:
+        raise ToolError(str(exc)) from exc
+
+
+def av_job_list(args: dict) -> str:
+    limit = args.get("limit", 20)
+    return _dump({"jobs": jobs.listing(limit if isinstance(limit, int) and not isinstance(limit, bool) else 20)})
 
 
 _PATH_NOTE = ("Absolute paths only, under the workspace .tmp/ or a mapped folder (writes: .tmp/ "
@@ -60,6 +106,109 @@ TOOLS: list[dict] = [
      "inputSchema": {"type": "object", "properties": {
          "path": {"type": "string", "description": "Absolute path of the media file."}},
          "required": ["path"]}},
+
 ]
 
-HANDLERS: dict[str, Callable[[dict], str]] = {"av_info": av_info, "av_probe": av_probe}
+
+def _schema(desc: str, props: dict, required: list[str], job: bool = True) -> dict:
+    props = dict(props)
+    if job:
+        props.setdefault("output", {"type": "string", "description": "Absolute path of the file to write."})
+        props.setdefault("overwrite", {"type": "boolean", "description": "Replace an existing output (default false)."})
+        props.setdefault("wait_s", {"type": "number", "description": "Seconds to wait for the result "
+                         "(default 45, max 240). If the job is still running you get status=running "
+                         "and a job_id; poll av_job_status."})
+        required = [*required, "output"]
+    return {"description": desc + " " + _PATH_NOTE,
+            "inputSchema": {"type": "object", "properties": props, "required": required}}
+
+
+_S, _N, _B = {"type": "string"}, {"type": "number"}, {"type": "boolean"}
+
+
+def _t(desc: str, **kw) -> dict:
+    return {"type": kw.pop("type", "number"), "description": desc, **kw}
+
+
+_JOB_TOOLS = {
+    "av_transcode": _schema(
+        "Re-encode a file (codec, quality, fps). Defaults follow the output extension "
+        "(.mp4 h264+aac, .webm vp9+opus, .mp3, ...).",
+        {"input": _t("Input media path.", type="string"),
+         "video_codec": {"enum": ["h264", "vp9", "copy", "none"]},
+         "audio_codec": {"enum": ["aac", "mp3", "opus", "flac", "pcm", "copy", "none"]},
+         "crf": _N, "preset": {"enum": ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"]},
+         "fps": _N, "audio_bitrate_k": _N, "pix_fmt": {"enum": ["yuv420p", "yuv422p", "yuv444p"]},
+         "faststart": _B}, ["input"]),
+    "av_extract_audio": _schema(
+        "Extract the audio track to an audio file (.mp3 .m4a .wav .flac .ogg .opus), optionally a time range.",
+        {"input": _t("Input media path.", type="string"),
+         "codec": {"enum": ["aac", "mp3", "opus", "flac", "pcm", "copy"]}, "sample_rate": _N,
+         "channels": _N, "start": _t("Start, seconds."), "duration": _t("Length, seconds."),
+         "stream_index": _N}, ["input"]),
+    "av_mux": _schema(
+        "Put an audio file under a video. The video stream is copied untouched. mode=replace drops the "
+        "video's own audio, add keeps it as a first track and appends the new one, mix blends both "
+        "(needs a video that has audio). Works on silent videos (replace/add).",
+        {"video": _t("Video path.", type="string"), "audio": _t("Audio (or media with audio) path.", type="string"),
+         "mode": {"enum": ["replace", "add", "mix"]}, "fit": {"enum": ["shortest", "video"],
+         "description": "shortest: stop at the shorter input. video: trim or pad the audio to the video length."},
+         "loop_audio": _B, "audio_offset_s": _t("Delay the audio by this many seconds (negative skips into it)."),
+         "audio_volume": _t("Gain, 1.0 = unchanged.")}, ["video", "audio"]),
+    "av_trim": _schema(
+        "Cut a time range. precise=true re-encodes (frame accurate); false copies streams (fast, snaps to keyframes).",
+        {"input": _t("Input media path.", type="string"), "start": _t("Start, seconds."),
+         "end": _t("End, seconds (or pass duration)."), "duration": _t("Length, seconds."),
+         "precise": _B}, ["input"]),
+    "av_concat": _schema(
+        "Join 2 to 50 clips in order. mode=auto stream-copies when all clips share codec, size and fps, "
+        "otherwise re-encodes to the first clip's size, fps and sample rate.",
+        {"inputs": {"type": "array", "items": _S, "minItems": 2, "maxItems": 50,
+                    "description": "Input paths, in order."},
+         "mode": {"enum": ["auto", "copy", "reencode"]}}, ["inputs"]),
+    "av_scale_crop": _schema(
+        "Resize, crop and pad a video or image. crop is applied first, then scaling by fit "
+        "(cover fills and crops, contain letterboxes with pad_color, stretch ignores the ratio). "
+        "Output sizes are rounded down to even numbers.",
+        {"input": _t("Input media path.", type="string"), "width": _N, "height": _N,
+         "fit": {"enum": ["cover", "contain", "stretch", "none"]},
+         "gravity": {"enum": ["center", "top", "bottom", "left", "right"]},
+         "pad_color": _t("#RRGGBB or a basic colour name.", type="string"),
+         "crop": {"type": "object", "properties": {"x": _N, "y": _N, "w": _N, "h": _N}}}, ["input"]),
+    "av_overlay": _schema(
+        "Composite a foreground (image or video) over a background video. mode=alpha uses the "
+        "foreground's own transparency, colorkey/chromakey remove key_color from it (green screen), "
+        "blend merges the whole frame with blend_mode.",
+        {"background": _t("Background video path.", type="string"),
+         "foreground": _t("Foreground image or video path.", type="string"),
+         "mode": {"enum": ["alpha", "colorkey", "chromakey", "blend"]},
+         "key_color": _t("#RRGGBB, default 0x00ff00.", type="string"), "similarity": _N, "softness": _N,
+         "blend_mode": {"enum": ["normal", "screen", "multiply", "overlay", "add"]}, "opacity": _N,
+         "x": {"description": "Pixels or 'center'."}, "y": {"description": "Pixels or 'center'."},
+         "fg_width": _N, "fg_height": _N, "fg_fit": {"enum": ["none", "cover", "contain"]},
+         "start": _t("When the foreground appears, seconds."), "end": _t("When it disappears, seconds."),
+         "duration_from": {"enum": ["background", "foreground", "shortest"]},
+         "audio": {"enum": ["background", "foreground", "mix", "none"]}}, ["background", "foreground"]),
+}
+for _name, _spec in _JOB_TOOLS.items():
+    TOOLS.append({"name": _name, **_spec})
+
+TOOLS += [
+    {"name": "av_job_status",
+     "description": "State of a job: running (with progress), succeeded (with output and probe), failed "
+                    "(with the last stderr lines), cancelled or interrupted (core was restarted mid-job).",
+     "inputSchema": {"type": "object", "properties": {"job_id": _S, "wait_s": _t("Block up to this many seconds (max 240).")},
+                     "required": ["job_id"]}},
+    {"name": "av_job_cancel",
+     "description": "Stop a running job and remove its partial file.",
+     "inputSchema": {"type": "object", "properties": {"job_id": _S}, "required": ["job_id"]}},
+    {"name": "av_job_list",
+     "description": "Most recent jobs (newest first) with their status.",
+     "inputSchema": {"type": "object", "properties": {"limit": _N}}},
+]
+
+HANDLERS: dict[str, Callable[[dict], str]] = {
+    "av_info": av_info, "av_probe": av_probe, "av_job_status": av_job_status,
+    "av_job_cancel": av_job_cancel, "av_job_list": av_job_list,
+    **{name: _job_tool(name) for name in _JOB_TOOLS},
+}

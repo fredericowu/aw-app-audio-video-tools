@@ -52,7 +52,17 @@
       "reload_on_save": false,
       "provides": [
         "av_info",
-        "av_probe"
+        "av_probe",
+        "av_transcode",
+        "av_extract_audio",
+        "av_mux",
+        "av_trim",
+        "av_concat",
+        "av_scale_crop",
+        "av_overlay",
+        "av_job_status",
+        "av_job_cancel",
+        "av_job_list"
       ]
     },
     "skills": [
