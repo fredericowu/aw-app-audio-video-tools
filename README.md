@@ -1,14 +1,16 @@
 # aw-app-audio-video-tools
 
-Tier-1 aw-workspace app that gives agents ffmpeg-based audio/video tools over MCP (`av_*`).
+Tier-1 in-process aw-workspace app: 15 `av_*` MCP tools around a pinned static ffmpeg 7.0.2
+(probe, transcode, extract audio, mux, trim, concat, scale/crop, overlay and keying, frames
+extract and assemble, non-ML background replace) with detached, pollable jobs.
 
-- A pinned static ffmpeg + ffprobe (`ffmpeg.lock.json`, sha256-verified) is installed by
-  `scripts/install_ffmpeg.sh` into `$AW_WORKSPACE_HOME/data/audio-video-tools/ffmpeg/` and linked
-  as `aw-ffmpeg` / `aw-ffprobe`. The binaries are mirrored as assets of the `ffmpeg-static-<ver>`
-  release of this repo (GPLv3 builds by John Van Sickle, unchanged).
-- Every caller path goes through `audio_video_tools_app/paths.py`: read under `.tmp/` and mapped
-  folders, write under `.tmp/` and read-write mapped folders.
-- The MCP server `audio-video-tools` self-registers via `mcp.json` (gitignored) at activate.
-
-Tests: `pip install -r requirements-dev.txt pytest fastapi httpx jsonschema && pytest tests/`
-(the e2e tests need ffmpeg: run `bash scripts/install_ffmpeg.sh` first).
+- Install: `aw-workspace-cli marketplace install audio-video-tools`. The app installs `aw-ffmpeg`
+  and `aw-ffprobe` itself (`scripts/install_ffmpeg.sh`, sha256-checked from the release
+  `ffmpeg-static-7.0.2` of this repo; upstream: johnvansickle.com static builds, GPL).
+- Paths: read under the workspace `.tmp/` and mapped folders, write under `.tmp/` and rw mapped
+  folders. One resolver (`audio_video_tools_app/paths.py`); ffmpeg gets `-protocol_whitelist file`
+  and a `-format_whitelist` of plain containers.
+- Jobs: state on disk under `$AW_WORKSPACE_HOME/data/audio-video-tools/jobs/<id>/`; see
+  `skills/aw-audio-video-tools/SKILL.md` for the tool reference.
+- Tests: `python -m pytest tests` (real ffmpeg, installed by the test session when missing).
+- ffmpeg licence: GPL. The upstream licence text and source pointer ship inside each mirrored archive.

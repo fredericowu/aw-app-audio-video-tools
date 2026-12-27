@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -141,6 +142,13 @@ def run(job_dir: str) -> int:
         if proc.returncode != 0:
             return fail(f"ffmpeg exited with status {proc.returncode} on step {index + 1}")
 
+    if job.get("finalize"):
+        extra, err = finalize_frames(job, job["finalize"])
+        if err:
+            return fail(err)
+        write_result(job_dir, {"status": "succeeded", "job_id": job["job_id"], **extra,
+                               "elapsed_s": round(time.time() - started, 1)})
+        return 0
     if not os.path.isfile(partial) or os.path.getsize(partial) == 0:
         return fail("ffmpeg finished but produced no output")
     if os.path.lexists(final) and not job.get("overwrite"):
@@ -155,10 +163,31 @@ def run(job_dir: str) -> int:
 
 
 def _discard(path: str) -> None:
+    """Remove a partial file or a frames staging directory."""
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path, ignore_errors=True)
+        return
     try:
         os.unlink(path)
     except OSError:
         pass
+
+
+def finalize_frames(job: dict, spec: dict) -> tuple[dict | None, str | None]:
+    """Move staged frame_*.<ext> files into the output directory. Returns (extra, error)."""
+    staging, dest, ext = job["partial"], job["final"], spec["ext"]
+    names = sorted(n for n in os.listdir(staging) if n.startswith("frame_") and n.endswith(ext))
+    if not names:
+        return None, "ffmpeg finished but produced no frames"
+    clash = [n for n in names if os.path.lexists(os.path.join(dest, n))]
+    if clash and not job.get("overwrite"):
+        return None, f"output_exists: {len(clash)} frame file(s) already exist in the output_dir " \
+                     f"(first: {clash[0]}); pass overwrite=true to replace them"
+    for name in names:
+        os.replace(os.path.join(staging, name), os.path.join(dest, name))
+    shutil.rmtree(staging, ignore_errors=True)
+    return {"output_dir": dest, "count": len(names), "first": os.path.join(dest, names[0]),
+            "last": os.path.join(dest, names[-1])}, None
 
 
 if __name__ == "__main__":

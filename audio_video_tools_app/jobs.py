@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import ffmpeg
+from .runner import _discard
+from .runner import write_result as runner_write_result
 
 JOB_ID_RE = re.compile(r"^[0-9a-f]{12}$")
 RETENTION_S = 24 * 3600
@@ -39,6 +41,7 @@ class Plan:
     argvs: list[list[str]]
     expected_duration_s: float | None = None
     result_extra: dict = field(default_factory=dict)
+    finalize: dict | None = None  # frames tools: {"ext": ".png"} moves staged files into place
 
 
 def jobs_root() -> Path:
@@ -115,10 +118,7 @@ def state(job_id: str) -> dict:
     # Runner gone and no verdict: the container was recreated mid-job, or the runner crashed.
     partial = spec.get("partial")
     if partial:
-        try:
-            os.unlink(partial)
-        except OSError:
-            pass
+        _discard(partial)
     return {**base, "status": "interrupted", "error": "the job process is gone without a result "
             "(core was restarted or the runner crashed)", "stderr_tail": _tail(d / "stderr.log")}
 
@@ -167,7 +167,8 @@ def partial_path(final: str, job_id: str) -> str:
     return os.path.join(os.path.dirname(final), f".{stem}.{job_id}.partial{ext}")
 
 
-def start(tool: str, job_id: str, final: str, overwrite: bool, plan: Plan, limits: dict) -> None:
+def start(tool: str, job_id: str, final: str, partial: str, overwrite: bool, plan: Plan,
+          limits: dict) -> None:
     prune()
     if len(running_jobs()) >= limits["max_concurrent_jobs"]:
         raise JobError("busy", f"{limits['max_concurrent_jobs']} jobs are already running; "
@@ -181,7 +182,7 @@ def start(tool: str, job_id: str, final: str, overwrite: bool, plan: Plan, limit
     d = root / job_id
     d.mkdir(exist_ok=True)
     spec = {
-        "job_id": job_id, "tool": tool, "argvs": plan.argvs, "partial": partial_path(final, job_id),
+        "job_id": job_id, "tool": tool, "argvs": plan.argvs, "partial": partial, "finalize": plan.finalize,
         "final": final, "overwrite": overwrite, "timeout_s": limits["job_timeout_s"],
         "nice": limits["nice"], "ffmpeg": ffmpeg.binary("ffmpeg"), "ffprobe": ffmpeg.binary("ffprobe"),
         "format_whitelist": ffmpeg.FORMAT_WHITELIST, "expected_duration_s": plan.expected_duration_s,
@@ -235,13 +236,9 @@ def cancel(job_id: str) -> dict:
                 pass
     if not (d / "result.json").exists():
         # The runner died before it could record the cancel itself.
-        from .runner import write_result  # noqa: PLC0415 - stdlib-only helper, shared on purpose
-        write_result(str(d), {"status": "cancelled", "job_id": job_id})
+        runner_write_result(str(d), {"status": "cancelled", "job_id": job_id})
     if spec.get("partial"):
-        try:
-            os.unlink(spec["partial"])
-        except OSError:
-            pass
+        _discard(spec["partial"])
     return state(job_id)
 
 

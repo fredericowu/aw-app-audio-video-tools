@@ -530,3 +530,155 @@ def overlay(args: dict, out: str, limits: dict) -> Plan:
     if ext in (".mp4", ".mov"):
         argv += ["-movflags", "+faststart"]
     return Plan([argv + out_args(out, limits["threads"])], total, {"mode": mode})
+
+
+# ---- frames_extract -----------------------------------------------------------------------
+
+def frames_extract(args: dict, staging: str, limits: dict) -> Plan:
+    """Frames are written into a staging dir; the runner moves them into output_dir on success."""
+    media = open_media(args.get("input"), "input")
+    if not media.video:
+        raise ArgError("input has no video stream")
+    fmt = enum(args, "format", ("png", "jpg"), "png")
+    fps = num(args, "fps", None, 0.01, 120)
+    nth = num(args, "every_nth", None, 1, 100000, as_int=True)
+    if fps and nth:
+        raise ArgError("pass fps or every_nth, not both")
+    start = num(args, "start", None, 0, 1e6)
+    dur = num(args, "duration", None, 0.01, 1e6)
+    cap = num(args, "max_frames", limits["max_frames"], 1, limits["max_frames"], as_int=True)
+    os.makedirs(staging, exist_ok=True)
+    argv = inp(media.path, *(["-ss", f"{start:g}"] if start else []))
+    if dur:
+        argv += ["-t", f"{dur:g}"]
+    argv += ["-an", "-map", "0:v:0"]
+    if fps:
+        argv += ["-vf", f"fps={fps:g}"]
+    elif nth and nth > 1:
+        argv += ["-vf", f"select='not(mod(n,{nth}))'", "-fps_mode", "vfr"]
+    argv += ["-frames:v", str(cap)]
+    if fmt == "jpg":
+        argv += ["-q:v", "2"]
+    argv += ["-threads", str(limits["threads"]), "-y", paths.as_input_arg(os.path.join(staging, f"frame_%06d.{fmt}"))]
+    return Plan([argv], dur or media.duration, finalize={"ext": f".{fmt}"})
+
+
+# ---- frames_to_video ----------------------------------------------------------------------
+
+_PATTERN_RE = re.compile(r"^[A-Za-z0-9_.\-]*%0[1-9]d[A-Za-z0-9_.\-]*\.(png|jpg|jpeg)$")
+
+
+def frames_to_video(args: dict, out: str, limits: dict) -> Plan:
+    folder = paths.resolve_input_dir(args.get("input_dir"), "input_dir")
+    pattern = args.get("pattern", "frame_%06d.png")
+    if not isinstance(pattern, str) or not _PATTERN_RE.match(pattern) or pattern.startswith("-"):
+        raise ArgError("pattern must be a file name like frame_%06d.png (no folders, one %0Nd counter)")
+    fps = num(args, "fps", None, 0.1, 240)
+    if not fps:
+        raise ArgError("fps is required")
+    ext = require_ext(out, VIDEO_EXTS + (".gif",))
+    rx = re.compile("^" + re.sub(r"%0(\d)d", lambda m: rf"(\d{{{m.group(1)},}})",
+                                 re.escape(pattern).replace(r"\%", "%")) + "$")
+    indexes = sorted(int(m.group(1)) for n in os.listdir(folder) if (m := rx.match(n)))
+    if not indexes:
+        raise ArgError(f"no files matching {pattern} in {folder}")
+    crf = num(args, "crf", None, 0, 51, as_int=True)
+    keep_alpha = bool(args.get("keep_alpha", False))
+    audio = open_media(args["audio"], "audio") if args.get("audio") else None
+    if audio and not audio.has_audio:
+        raise ArgError("audio has no audio stream")
+    if keep_alpha and ext not in (".webm", ".mov"):
+        raise ArgError("keep_alpha needs a .webm or .mov output")
+    argv = ["-framerate", f"{fps:g}", "-start_number", str(indexes[0]), "-protocol_whitelist",
+            ffmpeg.PROTOCOL_WHITELIST, "-format_whitelist", ffmpeg.FORMAT_WHITELIST, "-i",
+            paths.as_input_arg(os.path.join(folder, pattern))]
+    if audio:
+        argv += inp(audio.path)
+    argv += ["-map", "0:v:0"] + (["-map", "1:a:0"] if audio else [])
+    if ext == ".gif":
+        argv += ["-vf", "split[a][b];[a]palettegen[p];[b][p]paletteuse"]
+    elif keep_alpha and ext == ".webm":
+        argv += ["-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-b:v", "0", "-crf",
+                 str(32 if crf is None else crf), "-auto-alt-ref", "0"]
+    elif keep_alpha:
+        argv += ["-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le"]
+    else:
+        argv += ["-vf", even_scale(), *video_codec_args(ext, crf)]
+    if audio and ext != ".gif":
+        argv += [*audio_codec_args("opus" if ext == ".webm" else "aac"), "-shortest"]
+    if ext in (".mp4", ".mov"):
+        argv += ["-movflags", "+faststart"]
+    return Plan([argv + out_args(out, limits["threads"])], len(indexes) / fps, {"frames": len(indexes)})
+
+
+# ---- background_replace -------------------------------------------------------------------
+
+def background_replace(args: dict, out: str, limits: dict) -> Plan:
+    fg = open_media(args.get("foreground"), "foreground")
+    ext = require_ext(out, VIDEO_EXTS)
+    if not fg.video:
+        raise ArgError("foreground has no video stream")
+    method = enum(args, "method", ("matte", "difference"), "matte")
+    fit = enum(args, "bg_fit", ("cover", "contain", "stretch"), "cover")
+    audio = enum(args, "audio", ("foreground", "background", "none"), "foreground")
+    thr = num(args, "threshold", 0.12, 0.0, 1.0)
+    soft = num(args, "softness", 2.0, 0.0, 20.0)
+    w, h = even(fg.size[0]), even(fg.size[1])
+    fps, dur = fg.fps, fg.duration
+    bg_raw = args.get("background")
+    argv = inp(fg.path)
+    bg_media = None
+    if isinstance(bg_raw, str) and bg_raw.startswith("color:"):
+        col = color({"c": bg_raw[len("color:"):]}, "c", "black")
+        argv += ["-f", "lavfi", "-i", f"color=c={col}:s={w}x{h}:r={fps:g}"]
+        bg_chain = "[1:v:0]null[bgv]"
+    else:
+        bg_media = open_media(bg_raw, "background")
+        if not bg_media.video:
+            raise ArgError("background has no video or image stream")
+        pre = ["-loop", "1", "-framerate", f"{fps:g}"] if bg_media.is_image else ["-stream_loop", "-1"]
+        argv += inp(bg_media.path, *pre)
+        if fit == "cover":
+            fitf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
+        elif fit == "contain":
+            fitf = f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2"
+        else:
+            fitf = f"scale={w}:{h}"
+        bg_chain = f"[1:v:0]{fitf},setsar=1,fps={fps:g}[bgv]"
+    graph = [bg_chain]
+    if method == "matte":
+        matte = open_media(args.get("matte"), "matte") if args.get("matte") else None
+        if matte is None:
+            raise ArgError("method=matte needs a matte (grayscale image or video, white = keep)")
+        argv += inp(matte.path, *(["-loop", "1", "-framerate", f"{fps:g}"] if matte.is_image else []))
+        graph.append(f"[2:v:0]scale={w}:{h},format=gray[alpha]")
+        graph.append(f"[0:v:0]scale={w}:{h},format=rgba[fgc]")
+    else:
+        clean = open_media(args.get("clean_frame"), "clean_frame") if args.get("clean_frame") else None
+        if clean is None:
+            raise ArgError("method=difference needs clean_frame (an image of the empty background)")
+        argv += inp(clean.path, *(["-loop", "1", "-framerate", f"{fps:g}"] if clean.is_image else []))
+        lo = int(thr * 255)
+        ramp = max(8, int(0.1 * 255))
+        graph.append(f"[0:v:0]scale={w}:{h},format=rgb24,split[f1][f2]")
+        graph.append(f"[2:v:0]scale={w}:{h},format=rgb24[cl]")
+        graph.append("[f1][cl]blend=all_mode=difference,format=gray,"
+                     f"lut=y='clip((val-{lo})*255/{ramp},0,255)'"
+                     + (f",gblur=sigma={soft:g}" if soft > 0 else "") + "[alpha]")
+        graph.append("[f2]format=rgba[fgc]")
+    graph.append("[fgc][alpha]alphamerge[fga]")
+    graph.append("[bgv][fga]overlay=0:0:format=auto:eof_action=pass[ov]")
+    graph.append(f"[ov]{even_scale()},format=yuv420p[v]")
+    maps = ["-map", "[v]"]
+    if audio == "foreground" and fg.has_audio:
+        maps += ["-map", "0:a:0"]
+    elif audio == "background" and bg_media is not None and bg_media.has_audio:
+        maps += ["-map", "1:a:0"]
+    argv += ["-filter_complex", ";".join(graph), *maps, *video_codec_args(ext)]
+    if len(maps) > 2:
+        argv += audio_codec_args("opus" if ext == ".webm" else "aac")
+    if dur:
+        argv += ["-t", f"{dur:.3f}"]
+    if ext in (".mp4", ".mov"):
+        argv += ["-movflags", "+faststart"]
+    return Plan([argv + out_args(out, limits["threads"])], dur, {"method": method})
