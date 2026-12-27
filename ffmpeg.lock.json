@@ -1,0 +1,17 @@
+{
+  "ffmpeg_version": "7.0.2",
+  "origin": "https://johnvansickle.com/ffmpeg/ (GPL static builds, upstream md5 verified at mirror time)",
+  "license": "GPLv3 (see GPLv3.txt inside each archive)",
+  "arch": {
+    "x86_64": {
+      "url": "https://github.com/fredericowu/aw-app-audio-video-tools/releases/download/ffmpeg-static-7.0.2/ffmpeg-static-7.0.2-amd64.tar.gz",
+      "sha256": "4458d2b00abd019582f64a163f6f6f383554c680faf1c67bfc30e6daab1ee746",
+      "upstream": "https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz"
+    },
+    "aarch64": {
+      "url": "https://github.com/fredericowu/aw-app-audio-video-tools/releases/download/ffmpeg-static-7.0.2/ffmpeg-static-7.0.2-arm64.tar.gz",
+      "sha256": "8e78462a48bd59879225b835ba8358d2d0171a24047bbab5add395f1a97f1bbd",
+      "upstream": "https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-arm64-static.tar.xz"
+    }
+  }
+}
