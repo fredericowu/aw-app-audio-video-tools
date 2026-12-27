@@ -60,6 +60,9 @@
         "av_concat",
         "av_scale_crop",
         "av_overlay",
+        "av_frames_extract",
+        "av_frames_to_video",
+        "av_background_replace",
         "av_job_status",
         "av_job_cancel",
         "av_job_list"

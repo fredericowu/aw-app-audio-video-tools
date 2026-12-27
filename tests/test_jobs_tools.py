@@ -237,6 +237,79 @@ def test_timeout_fails_the_job(ws, monkeypatch):
 
 def test_tool_names_and_count():
     from audio_video_tools_app.mcp import tools
-    assert len(tools.TOOLS) == 12 and set(tools.HANDLERS) == {t["name"] for t in tools.TOOLS}
+    assert len(tools.TOOLS) == 15 and set(tools.HANDLERS) == {t["name"] for t in tools.TOOLS}
     assert all(t["name"].startswith("av_") for t in tools.TOOLS)
     assert paths.OUTPUT_EXTENSIONS
+
+
+def test_frames_roundtrip_and_alpha(ws, clip):
+    frames = ws["tmp"] / "frames"
+    res = ok("av_frames_extract", {"input": str(clip), "output_dir": str(frames), "fps": 5})
+    assert res["status"] == "succeeded" and res["count"] == 5
+    assert res["first"].endswith("frame_000001.png") and os.path.isfile(res["last"])
+    assert not [n for n in os.listdir(frames) if n.startswith(".")]
+    again = call("av_frames_extract", {"input": str(clip), "output_dir": str(frames), "fps": 5, "wait_s": 30})
+    assert json.loads(again["content"][0]["text"])["status"] == "failed"
+    ok("av_frames_extract", {"input": str(clip), "output_dir": str(frames), "fps": 5, "overwrite": True})
+    nth = ws["tmp"] / "nth"
+    assert ok("av_frames_extract", {"input": str(clip), "output_dir": str(nth), "every_nth": 4,
+                                    "format": "jpg", "max_frames": 3})["count"] == 3
+    video = ws["tmp"] / "from_frames.mp4"
+    res = ok("av_frames_to_video", {"input_dir": str(frames), "fps": 5, "output": str(video)})
+    assert 0.9 < res["probe"]["duration_s"] < 1.3
+    music = make_media(ws["tmp"] / "m.m4a", video=False, seconds=3)
+    with_audio = ws["tmp"] / "fa.mp4"
+    res = ok("av_frames_to_video", {"input_dir": str(frames), "fps": 5, "output": str(with_audio), "audio": str(music)})
+    assert [s["type"] for s in res["probe"]["streams"]] == ["video", "audio"]
+    alpha = ws["tmp"] / "alpha.webm"
+    res = ok("av_frames_to_video", {"input_dir": str(frames), "fps": 5, "output": str(alpha), "keep_alpha": True})
+    assert res["status"] == "succeeded"
+    assert call("av_frames_to_video", {"input_dir": str(frames), "fps": 5, "output": str(ws["tmp"] / "x.mp4"),
+                                       "keep_alpha": True})["isError"]
+    assert call("av_frames_to_video", {"input_dir": str(frames), "fps": 5, "output": str(ws["tmp"] / "y.mp4"),
+                                       "pattern": "../x_%06d.png"})["isError"]
+    assert refused(call("av_frames_extract", {"input": str(clip), "output_dir": "/tmp/f", "fps": 1}),
+                   "path_not_allowed")
+
+
+def test_background_replace_matte_and_difference(ws, clip):
+    import subprocess
+    ff = ffmpeg.binary("ffmpeg")
+    matte = ws["tmp"] / "matte.png"
+    subprocess.run([ff, "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=64x64", "-vf",
+                    "drawbox=x=16:y=16:w=32:h=32:color=white:t=fill", "-frames:v", "1", str(matte)], check=True)
+    out = ws["tmp"] / "bg1.mp4"
+    res = ok("av_background_replace", {"foreground": str(clip), "background": "color:#0000ff",
+                                       "output": str(out), "matte": str(matte)})
+    assert res["status"] == "succeeded" and [s["type"] for s in res["probe"]["streams"]] == ["video", "audio"]
+    bgimg = ws["tmp"] / "bg.png"
+    subprocess.run([ff, "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=100x40", "-frames:v", "1",
+                    str(bgimg)], check=True)
+    clean = ws["tmp"] / "clean.png"
+    subprocess.run([ff, "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=gray:s=64x64", "-frames:v", "1",
+                    str(clean)], check=True)
+    out2 = ws["tmp"] / "bg2.mp4"
+    res = ok("av_background_replace", {"foreground": str(clip), "background": str(bgimg), "output": str(out2),
+                                       "method": "difference", "clean_frame": str(clean), "audio": "none"})
+    assert res["status"] == "succeeded" and [s["type"] for s in res["probe"]["streams"]] == ["video"]
+    assert call("av_background_replace", {"foreground": str(clip), "background": "color:#00ff00,x",
+                                          "output": str(ws["tmp"] / "z.mp4"), "matte": str(matte)})["isError"]
+    assert call("av_background_replace", {"foreground": str(clip), "background": "color:#00ff00",
+                                          "output": str(ws["tmp"] / "z.mp4")})["isError"]
+
+
+def test_rejected_frames_job_leaves_nothing_in_output_dir(ws, clip, monkeypatch):
+    from audio_video_tools_app.mcp import tools
+    monkeypatch.setattr(tools, "limits", lambda: {**tools.settings.DEFAULTS, "min_free_disk_mb": 10**9})
+    target = ws["tmp"] / "fr"
+    res = call("av_frames_extract", {"input": str(clip), "output_dir": str(target), "fps": 2})
+    assert refused(res, "disk_low")
+    assert list(target.iterdir()) == []
+
+
+def test_background_replace_needs_a_foreground_with_a_duration(ws, clip):
+    still = ws["tmp"] / "still.png"
+    ok("av_scale_crop", {"input": str(clip), "output": str(still), "width": 32, "height": 32})
+    res = call("av_background_replace", {"foreground": str(still), "background": "color:#000000",
+                                         "output": str(ws["tmp"] / "o.mp4"), "matte": str(still)})
+    assert res["isError"] and "duration" in res["content"][0]["text"]

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from collections.abc import Callable
 
@@ -54,14 +55,20 @@ def _job_tool(name: str):
     def handler(args: dict) -> str:
         wait_s = jobs.clamp_wait(args.get("wait_s"))
         lim = limits()
-        final = paths.resolve_output(args.get("output"), bool(args.get("overwrite", False)))
+        overwrite = bool(args.get("overwrite", False))
+        if name == "av_frames_extract":
+            final = paths.resolve_output_dir(args.get("output_dir"), "output_dir")
+        else:
+            final = paths.resolve_output(args.get("output"), overwrite)
         job_id = jobs.new_job_id()
         jdir = jobs.jobs_root() / job_id
         try:
             jdir.mkdir(parents=True)
-            partial = jobs.partial_path(final, job_id)  # ffmpeg writes here; the runner renames on success
+            # ffmpeg writes here; the runner renames (or moves the staged frames) on success
+            partial = (os.path.join(final, f".{job_id}.partial") if name == "av_frames_extract"
+                       else jobs.partial_path(final, job_id))
             plan = builder(args, partial, lim, str(jdir)) if name == "av_concat" else builder(args, partial, lim)
-            jobs.start(name, job_id, final, bool(args.get("overwrite", False)), plan, lim)
+            jobs.start(name, job_id, final, partial, overwrite, plan, lim)
         except (ops.ArgError, jobs.JobError) as exc:
             shutil.rmtree(jdir, ignore_errors=True)
             raise ToolError(str(exc)) from exc
@@ -110,15 +117,14 @@ TOOLS: list[dict] = [
 ]
 
 
-def _schema(desc: str, props: dict, required: list[str], job: bool = True) -> dict:
+def _schema(desc: str, props: dict, required: list[str], out_key: str = "output") -> dict:
     props = dict(props)
-    if job:
-        props.setdefault("output", {"type": "string", "description": "Absolute path of the file to write."})
-        props.setdefault("overwrite", {"type": "boolean", "description": "Replace an existing output (default false)."})
-        props.setdefault("wait_s", {"type": "number", "description": "Seconds to wait for the result "
-                         "(default 45, max 240). If the job is still running you get status=running "
-                         "and a job_id; poll av_job_status."})
-        required = [*required, "output"]
+    props.setdefault(out_key, {"type": "string", "description": "Absolute path of the file (or folder) to write."})
+    props.setdefault("overwrite", {"type": "boolean", "description": "Replace an existing output (default false)."})
+    props.setdefault("wait_s", {"type": "number", "description": "Seconds to wait for the result "
+                     "(default 45, max 240). If the job is still running you get status=running "
+                     "and a job_id; poll av_job_status."})
+    required = [*required, out_key]
     return {"description": desc + " " + _PATH_NOTE,
             "inputSchema": {"type": "object", "properties": props, "required": required}}
 
@@ -190,6 +196,32 @@ _JOB_TOOLS = {
          "duration_from": {"enum": ["background", "foreground", "shortest"]},
          "audio": {"enum": ["background", "foreground", "mix", "none"]}}, ["background", "foreground"]),
 }
+_JOB_TOOLS.update({
+    "av_frames_extract": _schema(
+        "Dump frames to image files frame_000001.png ... in output_dir (a staging copy is moved in on "
+        "success). Pass fps or every_nth, optionally a start and duration. Capped by max_frames.",
+        {"input": _t("Input video path.", type="string"), "fps": _N, "every_nth": _N, "start": _N,
+         "duration": _N, "format": {"enum": ["png", "jpg"]}, "max_frames": _N},
+        ["input"], out_key="output_dir"),
+    "av_frames_to_video": _schema(
+        "Build a video from numbered images (pattern like frame_%06d.png) at a frame rate, with an "
+        "optional audio file. keep_alpha=true keeps transparency and needs a .webm or .mov output.",
+        {"input_dir": _t("Folder with the images.", type="string"), "fps": _N,
+         "pattern": _t("File name pattern, default frame_%06d.png.", type="string"),
+         "audio": _t("Optional audio path.", type="string"), "crf": _N, "keep_alpha": _B},
+        ["input_dir", "fps"]),
+    "av_background_replace": _schema(
+        "Replace the background of a clip without ML. method=matte takes a grayscale matte (image or "
+        "video, white = keep); method=difference subtracts an image of the empty background "
+        "(clean_frame): it leaves holes and halos on moving or noisy backgrounds. background is an "
+        "image, a video or color:#RRGGBB.",
+        {"foreground": _t("Clip whose background is replaced.", type="string"),
+         "background": _t("Image/video path or color:#RRGGBB.", type="string"),
+         "method": {"enum": ["matte", "difference"]}, "matte": _t("Grayscale matte path.", type="string"),
+         "clean_frame": _t("Empty-background image path.", type="string"), "threshold": _N, "softness": _N,
+         "bg_fit": {"enum": ["cover", "contain", "stretch"]},
+         "audio": {"enum": ["foreground", "background", "none"]}}, ["foreground", "background"]),
+})
 for _name, _spec in _JOB_TOOLS.items():
     TOOLS.append({"name": _name, **_spec})
 
