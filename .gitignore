@@ -62,3 +62,9 @@ temp/
 # `npm run build`, so a gitignored bundle means the installed app points at a
 # file that does not exist and its whole frontend silently vanishes.
 !ui/dist/
+
+# Written at activate; holds the workspace API key
+mcp.json
+
+core
+core.[0-9]*
