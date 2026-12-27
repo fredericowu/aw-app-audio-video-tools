@@ -124,6 +124,8 @@ def run(job_dir: str) -> int:
                                "elapsed_s": round(time.time() - started, 1)})
         return 1
 
+    if job.get("finalize"):
+        os.makedirs(partial, exist_ok=True)  # staging dir: made here, so a job that never starts leaves none
     progress = os.path.join(job_dir, "progress.txt")
     for index, argv in enumerate(job["argvs"]):
         full = [job["ffmpeg"], "-hide_banner", "-nostdin", "-nostats", "-loglevel", "error",

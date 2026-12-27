@@ -296,3 +296,20 @@ def test_background_replace_matte_and_difference(ws, clip):
                                           "output": str(ws["tmp"] / "z.mp4"), "matte": str(matte)})["isError"]
     assert call("av_background_replace", {"foreground": str(clip), "background": "color:#00ff00",
                                           "output": str(ws["tmp"] / "z.mp4")})["isError"]
+
+
+def test_rejected_frames_job_leaves_nothing_in_output_dir(ws, clip, monkeypatch):
+    from audio_video_tools_app.mcp import tools
+    monkeypatch.setattr(tools, "limits", lambda: {**tools.settings.DEFAULTS, "min_free_disk_mb": 10**9})
+    target = ws["tmp"] / "fr"
+    res = call("av_frames_extract", {"input": str(clip), "output_dir": str(target), "fps": 2})
+    assert refused(res, "disk_low")
+    assert list(target.iterdir()) == []
+
+
+def test_background_replace_needs_a_foreground_with_a_duration(ws, clip):
+    still = ws["tmp"] / "still.png"
+    ok("av_scale_crop", {"input": str(clip), "output": str(still), "width": 32, "height": 32})
+    res = call("av_background_replace", {"foreground": str(still), "background": "color:#000000",
+                                         "output": str(ws["tmp"] / "o.mp4"), "matte": str(still)})
+    assert res["isError"] and "duration" in res["content"][0]["text"]

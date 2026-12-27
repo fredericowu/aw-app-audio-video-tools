@@ -547,7 +547,6 @@ def frames_extract(args: dict, staging: str, limits: dict) -> Plan:
     start = num(args, "start", None, 0, 1e6)
     dur = num(args, "duration", None, 0.01, 1e6)
     cap = num(args, "max_frames", limits["max_frames"], 1, limits["max_frames"], as_int=True)
-    os.makedirs(staging, exist_ok=True)
     argv = inp(media.path, *(["-ss", f"{start:g}"] if start else []))
     if dur:
         argv += ["-t", f"{dur:g}"]
@@ -625,6 +624,9 @@ def background_replace(args: dict, out: str, limits: dict) -> Plan:
     soft = num(args, "softness", 2.0, 0.0, 20.0)
     w, h = even(fg.size[0]), even(fg.size[1])
     fps, dur = fg.fps, fg.duration
+    if not dur:
+        raise ArgError("foreground has no known duration; every other input here loops forever, so "
+                       "the output length is taken from the foreground (use a video, not an image)")
     bg_raw = args.get("background")
     argv = inp(fg.path)
     bg_media = None
@@ -677,8 +679,7 @@ def background_replace(args: dict, out: str, limits: dict) -> Plan:
     argv += ["-filter_complex", ";".join(graph), *maps, *video_codec_args(ext)]
     if len(maps) > 2:
         argv += audio_codec_args("opus" if ext == ".webm" else "aac")
-    if dur:
-        argv += ["-t", f"{dur:.3f}"]
+    argv += ["-t", f"{dur:.3f}"]
     if ext in (".mp4", ".mov"):
         argv += ["-movflags", "+faststart"]
     return Plan([argv + out_args(out, limits["threads"])], dur, {"method": method})
