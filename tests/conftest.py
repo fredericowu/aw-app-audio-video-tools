@@ -14,6 +14,25 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from audio_video_tools_app import ffmpeg, paths  # noqa: E402
 
 
+@pytest.fixture(scope="session", autouse=True)
+def pinned_ffmpeg(tmp_path_factory):
+    """Make sure the pinned ffmpeg is installed (the installer is code under test).
+
+    The shared release workflow runs pytest without any ffmpeg on the runner; install it into a
+    throwaway AW_WORKSPACE_HOME when the current one has none.
+    """
+    mp = pytest.MonkeyPatch()
+    try:
+        ffmpeg.binary("ffprobe")
+    except ffmpeg.FfmpegMissing:
+        home = tmp_path_factory.mktemp("aw-home")
+        mp.setenv("AW_WORKSPACE_HOME", str(home))
+        subprocess.run([sys.executable, "-I", str(ROOT / "scripts" / "install_ffmpeg.py")],
+                       check=True, timeout=600)
+    yield
+    mp.undo()
+
+
 @pytest.fixture
 def ws(tmp_path, monkeypatch):
     """A fake workspace: <tmp>/ws/.tmp, an rw mapped folder and an ro mapped folder."""
