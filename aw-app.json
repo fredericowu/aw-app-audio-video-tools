@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "audio-video-tools",
   "name": "Audio & Video Tools",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "ffmpeg-based audio and video tools for agents, served over MCP (av_* tools): probe, transcode, extract audio, mux, trim, concat, scale/crop, overlay and keying, frame extract, background replace. Ships its own pinned static ffmpeg (no host install). Paths are confined to the workspace .tmp/ and mapped folders.",
   "icon": "film",
   "category": "Integrations",
