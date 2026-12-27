@@ -62,6 +62,11 @@ worker change. Pass `wait_s` (default 45, max 240):
 - Green-screen over a scene: `av_overlay(background=scene, foreground=keyed_clip, mode="chromakey",
   key_color="#00ff00", similarity=0.3, x="center", y="center")`. Lower `similarity` if the subject
   eats into the key, raise `softness` for softer edges.
+- Key a Veo/Flow green-screen clip (dark clothing goes translucent under `chromakey`): use a
+  green-dominance key instead. With `d = g - max(r, b)`: `alpha = 1 - clip((d - 18) / (70 - 18), 0, 1)`,
+  blur alpha with sigma 0.8, despill `g = min(g, max(r, b) + 6)`, then composite over the new
+  background (numpy/cv2 over `av_frames_extract` output, then `av_frames_to_video`). Full recipe and
+  the Flow UI steps: `skills/aw-google-flow/SKILL.md`.
 - Cut then resize for a vertical short: `av_trim` then `av_scale_crop(width=1080, height=1920, fit="cover")`.
 - Frame-by-frame editing: `av_frames_extract` -> edit the images elsewhere -> `av_frames_to_video`.
 - Always `av_probe` the result when the next step depends on its duration or streams.

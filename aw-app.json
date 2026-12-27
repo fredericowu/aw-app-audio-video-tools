@@ -73,6 +73,11 @@
         "id": "aw-audio-video-tools",
         "path": "skills/aw-audio-video-tools/SKILL.md",
         "description": "Probe, convert, cut, mux, key and composite audio/video with the av_* MCP tools (bundled static ffmpeg, paths confined to .tmp/ and mapped folders, long jobs as pollable job ids). Read before calling any av_ tool."
+      },
+      {
+        "id": "aw-google-flow",
+        "path": "skills/aw-google-flow/SKILL.md",
+        "description": "Generate video with Google Flow (Veo) through the shared Kali Playwright browser, then key or composite the result with the av_* tools. UI recipe, prompt rules, green-screen then key technique and failure modes. Read when asked to make a Veo/Flow video, replace a video background, or put a person from a reference into a new scene."
       }
     ]
   },

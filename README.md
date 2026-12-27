@@ -12,5 +12,6 @@ extract and assemble, non-ML background replace) with detached, pollable jobs.
   and a `-format_whitelist` of plain containers.
 - Jobs: state on disk under `$AW_WORKSPACE_HOME/data/audio-video-tools/jobs/<id>/`; see
   `skills/aw-audio-video-tools/SKILL.md` for the tool reference.
+- Skills: `aw-audio-video-tools` (tool reference) and `aw-google-flow` (generating Veo video in Google Flow, then keying it with these tools; `skills/aw-google-flow/SKILL.md`).
 - Tests: `python -m pytest tests` (real ffmpeg, installed by the test session when missing).
 - ffmpeg licence: GPL. The upstream licence text and source pointer ship inside each mirrored archive.
