@@ -133,3 +133,11 @@ keyed video plus the sheet with honest notes about each.
 
 For matting the original video (the "exact pixels" row above) use the `audio-video-matting` agent; for plain ffmpeg work use `audio-video`. There is no `audio-video-veo` agent yet (no Veo API credential exists); Veo stays a manual Flow-UI recipe as described here.
 
+## API route (no browser)
+
+The same Veo models are reachable without the Flow UI through `av_veo_generate` / `av_veo_status` /
+`av_veo_download` (Gemini API, key in the app's secret store; see `aw-audio-video-tools`). Differences
+from this UI recipe: billing is pay-per-use on the API key, not the Google subscription credits; there
+is no Flow project or scene UI; and reference images for subject consistency are the API's
+`reference_images` (up to 3, 8 s). Use the API route when a key is configured and unattended or repeated
+generation is wanted; use the UI route when the credits should be spent or the API refuses the request.

@@ -23,7 +23,7 @@ def test_initialize_and_tools_list():
     assert init["serverInfo"]["name"] == "audio-video-tools"
     assert rpc("notifications/initialized") is None
     listed = rpc("tools/list")["result"]["tools"]
-    assert [t["name"] for t in listed] [:2] == ["av_info", "av_probe"] and len(listed) == 15
+    assert [t["name"] for t in listed] [:2] == ["av_info", "av_probe"] and len(listed) == 18
     assert all(t["name"].startswith("av_") and t["inputSchema"]["type"] == "object" for t in listed)
     assert rpc("nope")["error"]["code"] == -32601
 

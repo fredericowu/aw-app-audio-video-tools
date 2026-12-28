@@ -39,7 +39,7 @@ def test_manifest_declares_both_clis_and_the_doctor_check():
     assert [c["name"] for c in MANIFEST["contributes"]["system_clis"]] == ["aw-ffmpeg", "aw-ffprobe"]
     assert MANIFEST["contributes"]["doctor"] == [{"label": "ffmpeg", "route": "/doctor/ffmpeg"}]
     assert MANIFEST["id"] == "audio-video-tools" and MANIFEST["id"] != "aw-app-template"
-    assert set(MANIFEST["permissions"]) == {"routes:register", "commands:install", "fs:workspace-data", "net:outbound", "agents:contribute"}
+    assert set(MANIFEST["permissions"]) == {"routes:register", "commands:install", "fs:workspace-data", "net:outbound", "agents:contribute", "secrets:own"}
 
 
 def test_routes_doctor_and_mcp_transport(ws, monkeypatch):
@@ -49,7 +49,7 @@ def test_routes_doctor_and_mcp_transport(ws, monkeypatch):
     assert client.get("/mcp.json").json()["mcpServers"]["audio-video-tools"]["type"] == "http"
     assert client.get("/mcp").status_code == 405
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
-    assert len(client.post("/mcp", json=body).json()["result"]["tools"]) == 15
+    assert len(client.post("/mcp", json=body).json()["result"]["tools"]) == 18
     assert len(client.post("/mcp", json=[body, body]).json()) == 2
     assert client.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"}).status_code == 202
 

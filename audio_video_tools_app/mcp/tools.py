@@ -6,7 +6,7 @@ import os
 import shutil
 from collections.abc import Callable
 
-from .. import ffmpeg, jobs, ops, paths, settings
+from .. import ffmpeg, jobs, ops, paths, settings, veo_jobs
 
 _config_resolver: Callable[[], dict] = lambda: {}  # noqa: E731
 
@@ -97,6 +97,23 @@ def av_job_cancel(args: dict) -> str:
 def av_job_list(args: dict) -> str:
     limit = args.get("limit", 20)
     return _dump({"jobs": jobs.listing(limit if isinstance(limit, int) and not isinstance(limit, bool) else 20)})
+
+
+def av_veo_generate(args: dict) -> str:
+    return _dump(veo_jobs.generate(args, limits()))
+
+
+def av_veo_status(args: dict) -> str:
+    try:
+        wait_s = jobs.clamp_wait(args.get("wait_s") or 0)
+    except jobs.JobError as exc:
+        raise ToolError(str(exc)) from exc
+    return _dump(veo_jobs.status(args.get("job_id"), wait_s, limits()))
+
+
+def av_veo_download(args: dict) -> str:
+    return _dump(veo_jobs.download(args.get("job_id"), args.get("output"), bool(args.get("overwrite", False)),
+                                   limits()))
 
 
 _PATH_NOTE = ("Absolute paths only, under the workspace .tmp/ or a mapped folder (writes: .tmp/ "
@@ -239,8 +256,42 @@ TOOLS += [
      "inputSchema": {"type": "object", "properties": {"limit": _N}}},
 ]
 
+_VEO_NOTE = (" Remote generation through the Gemini API (billed per use on the API key, separate from "
+             "Google subscription credits). If no key is configured the call returns "
+             "credential_not_configured.")
+TOOLS += [
+    {"name": "av_veo_generate",
+     "description": "Start a Veo video generation and return a job_id (takes minutes; poll av_veo_status). "
+                    "Text-to-video, or image-to-video with input_image, or subject guidance with up to 3 "
+                    "reference_images (those need duration_s=8 and cannot be combined with input_image)."
+                    + _VEO_NOTE + " " + _PATH_NOTE,
+     "inputSchema": {"type": "object", "properties": {
+         "prompt": {"type": "string", "description": "What to generate (max 4000 characters)."},
+         "input_image": {"type": "string", "description": "Absolute path of a first-frame image (.png .jpg .webp)."},
+         "reference_images": {"type": "array", "items": _S, "maxItems": 3,
+                              "description": "Up to 3 absolute image paths of one subject to keep consistent."},
+         "aspect_ratio": {"enum": ["16:9", "9:16"], "description": "Default 16:9."},
+         "duration_s": {"enum": [4, 6, 8], "description": "Default 8."},
+         "resolution": {"enum": ["720p", "1080p"], "description": "Default 720p; 1080p needs duration_s=8."},
+         "negative_prompt": _S,
+         "model": {"type": "string", "description": "A veo-* model id; default from the app config veo_model."}},
+         "required": ["prompt"]}},
+    {"name": "av_veo_status",
+     "description": "State of a Veo generation job: running, succeeded (then av_veo_download) or failed "
+                    "(with the reason, for example a safety filter)." + _VEO_NOTE,
+     "inputSchema": {"type": "object", "properties": {"job_id": _S, "wait_s": _t("Poll for up to this many seconds (max 240).")},
+                     "required": ["job_id"]}},
+    {"name": "av_veo_download",
+     "description": "Save a succeeded Veo video to an .mp4 path. Generated videos are only kept by the API "
+                    "for about two days. " + _PATH_NOTE,
+     "inputSchema": {"type": "object", "properties": {
+         "job_id": _S, "output": {"type": "string", "description": "Absolute .mp4 path to write."},
+         "overwrite": _B}, "required": ["job_id", "output"]}},
+]
+
 HANDLERS: dict[str, Callable[[dict], str]] = {
     "av_info": av_info, "av_probe": av_probe, "av_job_status": av_job_status,
     "av_job_cancel": av_job_cancel, "av_job_list": av_job_list,
+    "av_veo_generate": av_veo_generate, "av_veo_status": av_veo_status, "av_veo_download": av_veo_download,
     **{name: _job_tool(name) for name in _JOB_TOOLS},
 }

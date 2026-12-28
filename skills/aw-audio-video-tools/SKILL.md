@@ -83,6 +83,23 @@ There is no ML here. `av_background_replace` has two non-ML methods:
   noisy or lit-differently background it leaves holes in the subject and halos around it. Use it
   for a locked-off camera with a static background; otherwise key with `av_overlay` or build a matte.
 
+## Veo generation (Gemini API)
+
+- `av_veo_generate(prompt, input_image?, reference_images?, aspect_ratio?, duration_s?, resolution?, negative_prompt?, model?)`
+  returns a `job_id` after the API accepts it; `av_veo_status(job_id, wait_s?)` polls (wait up to 240 s,
+  generation takes minutes); `av_veo_download(job_id, output)` saves the `.mp4` (the API keeps it about
+  two days). Then `av_probe` it and finish with the ffmpeg tools. These ids are separate from `av_job_*`.
+- Rules the app enforces: `duration_s` 4/6/8 (default 8); `reference_images` (max 3) and
+  `resolution="1080p"` need `duration_s=8`; `input_image` and `reference_images` are exclusive.
+- **API vs Flow UI**: the API is pay-per-use on the key (cost per generated second), separate from the
+  Google subscription credits the Flow UI spends. It has no Flow scene builder or project history; the
+  prompt rules in `aw-google-flow` still apply.
+- **Reference images / subject consistency**: Google documents up to 3 asset reference images on
+  Veo 3.1 models (8 s only), which is the API route to keep a subject consistent. Not yet exercised live
+  here; if the API answers "not supported" for a model, report it and use `input_image` or the Flow UI.
+- **No key configured**: every call returns `credential_not_configured`. Stop and tell the user; never
+  ask for or look for a key. Never print one.
+
 ## Failure modes seen
 
 - Static ffmpeg can crash (exit -11) on MPEG-TS input; the app reports it as a failed read. Convert
@@ -92,5 +109,5 @@ There is no ML here. `av_background_replace` has two non-ML methods:
 
 ## Agents
 
-The app seeds two agents that use these tools through the `audio-video-tools` gateway profile: `audio-video` (default, ffmpeg-only) and `audio-video-matting` (matting recommendation: RVM or MODNet on the original video; other models are the user's choice). Model-specific agents are named `audio-video-<model>`; `audio-video-veo` is not wired (no Veo credential), use the `aw-google-flow` skill instead.
+The app seeds three agents that use these tools through the `audio-video-tools` gateway profile: `audio-video` (default, ffmpeg-only), `audio-video-matting` (matting recommendation: RVM or MODNet on the original video; other models are the user's choice) and `audio-video-veo`. Model-specific agents are named `audio-video-<model>`; `audio-video-veo` generates video through the Gemini API (see "Veo generation"); the Flow UI route is in the `aw-google-flow` skill.
 
