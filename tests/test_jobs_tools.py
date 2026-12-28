@@ -237,7 +237,7 @@ def test_timeout_fails_the_job(ws, monkeypatch):
 
 def test_tool_names_and_count():
     from audio_video_tools_app.mcp import tools
-    assert len(tools.TOOLS) == 15 and set(tools.HANDLERS) == {t["name"] for t in tools.TOOLS}
+    assert len(tools.TOOLS) == 18 and set(tools.HANDLERS) == {t["name"] for t in tools.TOOLS}
     assert all(t["name"].startswith("av_") for t in tools.TOOLS)
     assert paths.OUTPUT_EXTENSIONS
 

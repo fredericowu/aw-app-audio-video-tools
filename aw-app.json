@@ -3,7 +3,7 @@
   "id": "audio-video-tools",
   "name": "Audio & Video Tools",
   "version": "0.6.0",
-  "description": "ffmpeg-based audio and video tools for agents, served over MCP (av_* tools): probe, transcode, extract audio, mux, trim, concat, scale/crop, overlay and keying, frame extract, background replace. Ships its own pinned static ffmpeg (no host install). Paths are confined to the workspace .tmp/ and mapped folders.",
+  "description": "ffmpeg-based audio and video tools for agents, served over MCP (av_* tools): probe, transcode, extract audio, mux, trim, concat, scale/crop, overlay and keying, frame extract, background replace, plus Veo video generation through the Gemini API (av_veo_*). Ships its own pinned static ffmpeg (no host install). Paths are confined to the workspace .tmp/ and mapped folders.",
   "icon": "film",
   "category": "Integrations",
   "tier": "inprocess",
@@ -23,7 +23,8 @@
     "commands:install",
     "fs:workspace-data",
     "net:outbound",
-    "agents:contribute"
+    "agents:contribute",
+    "secrets:own"
   ],
   "contributes": {
     "system_clis": [
@@ -66,7 +67,10 @@
         "av_background_replace",
         "av_job_status",
         "av_job_cancel",
-        "av_job_list"
+        "av_job_list",
+        "av_veo_generate",
+        "av_veo_status",
+        "av_veo_download"
       ],
       "profiles": {
         "audio-video-tools": {
@@ -88,7 +92,10 @@
             "av_background_replace",
             "av_job_status",
             "av_job_cancel",
-            "av_job_list"
+            "av_job_list",
+            "av_veo_generate",
+            "av_veo_status",
+            "av_veo_download"
           ]
         }
       }
@@ -170,6 +177,29 @@
           "disable_harness_tools": true,
           "icon": "film",
           "color": "#a78bfa"
+        },
+        {
+          "slug": "audio-video-veo",
+          "name": "Audio & Video - Veo",
+          "description": "Generates video with Veo through the Gemini API (av_veo_generate/status/download), then finishes it with the ffmpeg av_* tools. Pay-per-use on the API key; needs gemini_api_key configured.",
+          "system_prompt_file": "prompts/audio-video-veo.md",
+          "model_slug": "claude-runner-sonnet",
+          "workspace": "aw",
+          "agent_config_slug": "audio-video-tools-config",
+          "capabilities": "Veo text/image/reference-image to video over the Gemini API, then ffmpeg post-processing.",
+          "use_cases": [
+            "generate a short video from a prompt",
+            "animate a still image",
+            "generate a clip that keeps a subject consistent from reference images",
+            "key or composite a generated clip"
+          ],
+          "skill_slugs": [
+            "aw-audio-video-tools",
+            "aw-google-flow"
+          ],
+          "disable_harness_tools": true,
+          "icon": "film",
+          "color": "#f59e0b"
         }
       ]
     }
@@ -218,6 +248,21 @@
         "minimum": 1,
         "maximum": 20000,
         "description": "Upper bound for av_frames_extract."
+      },
+      "veo_model": {
+        "type": "string",
+        "default": "veo-3.1-generate-preview",
+        "description": "Veo model id used by av_veo_generate when the call names none (veo-* ids only)."
+      },
+      "gemini_api_key_secret": {
+        "type": "string",
+        "default": "gemini_api_key",
+        "description": "Name of the secret holding the Gemini API key. Read at call time, never logged or returned."
+      },
+      "gemini_api_key": {
+        "type": "string",
+        "x-secret": true,
+        "description": "Gemini API key for Veo (pay-per-use, billed on the key). Stored in the secret store; leave empty to keep av_veo_* returning credential_not_configured."
       }
     },
     "required": []

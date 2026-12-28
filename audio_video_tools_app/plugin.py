@@ -6,7 +6,7 @@ import json
 import logging
 import os
 
-from . import mcp_config, routes as routes_mod, settings
+from . import credentials, mcp_config, routes as routes_mod, settings
 from .mcp import tools
 
 log = logging.getLogger("aw_apps.audio-video-tools")
@@ -18,6 +18,15 @@ class AudioVideoToolsPlugin:
         with open(os.path.join(ctx.package_dir, "aw-app.json"), encoding="utf-8") as f:
             manifest = json.load(f)
 
+        # the x-secret config field lands in ctx.secrets or ctx.config depending on the host version
+        def _read_secret(name: str):
+            try:
+                value = ctx.secrets.read(name)
+            except Exception:  # noqa: BLE001 - a missing key may raise; fall back to config
+                value = None
+            return value or (ctx.config or {}).get(name)
+
+        credentials.set_reader(_read_secret)
         tools.set_config_resolver(lambda: settings.resolve(dict(ctx.config or {})))
         for cli in manifest.get("contributes", {}).get("system_clis", []):
             ctx.commands.install_system_cli(cli["name"], cli["installer"],

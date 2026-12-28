@@ -6,7 +6,7 @@ import logging
 
 from fastapi.concurrency import run_in_threadpool
 
-from .. import ffmpeg, paths
+from .. import ffmpeg, paths, veo_jobs
 from . import tools
 
 log = logging.getLogger("aw_apps.audio-video-tools")
@@ -14,7 +14,7 @@ log = logging.getLogger("aw_apps.audio-video-tools")
 SERVER_NAME = "audio-video-tools"
 SERVER_VERSION = "1.0.0"
 
-_KNOWN_ERRORS = (paths.PathError, ffmpeg.FfmpegMissing, ffmpeg.ProbeError, tools.ToolError)
+_KNOWN_ERRORS = (paths.PathError, ffmpeg.FfmpegMissing, ffmpeg.ProbeError, tools.ToolError, veo_jobs.VeoError)
 
 
 def _result(req_id, text: str, is_error: bool) -> dict:

@@ -31,8 +31,7 @@ def test_config_scoped_to_profile_and_workspace_only():
 
 def test_agents_reference_existing_prompts_configs_and_skills():
     slugs = {a["slug"] for a in AG["agents"]}
-    assert slugs == {"audio-video", "audio-video-matting"}
-    assert "audio-video-veo" not in slugs  # documented extension point, not wired
+    assert slugs == {"audio-video", "audio-video-matting", "audio-video-veo"}
     for a in AG["agents"]:
         assert a["agent_config_slug"] in CONFIGS
         assert a["workspace"] == "aw"
@@ -47,6 +46,28 @@ def test_matting_prompt_recommends_rvm_modnet_on_original():
     assert "RVM" in t and "MODNet" in t and "ORIGINAL" in t and "user picks" in t
 
 
-def test_readme_documents_the_veo_extension_point():
+def test_veo_tools_are_in_manifest_and_profile():
+    veo = {"av_veo_generate", "av_veo_status", "av_veo_download"}
+    assert veo <= set(M["contributes"]["mcp"]["provides"])
+    assert veo <= set(M["contributes"]["mcp"]["profiles"]["audio-video-tools"]["tools_allow"])
+    assert "secrets:own" in M["permissions"]
+
+
+def test_veo_agent_wired_with_both_skills_and_no_credential_in_prompt():
+    agent = next(a for a in AG["agents"] if a["slug"] == "audio-video-veo")
+    assert agent["agent_config_slug"] == "audio-video-tools-config"
+    assert set(agent["skill_slugs"]) == {"aw-audio-video-tools", "aw-google-flow"}
+    text = (ROOT / agent["system_prompt_file"]).read_text()
+    assert "credential_not_configured" in text and "av_veo_generate" in text
+
+
+def test_veo_config_fields_and_secret_marked():
+    props = M["config_schema"]["properties"]
+    assert props["gemini_api_key"]["x-secret"] is True and "default" not in props["gemini_api_key"]
+    assert props["gemini_api_key_secret"]["default"] == "gemini_api_key"
+    assert props["veo_model"]["default"].startswith("veo-")
+
+
+def test_readme_documents_the_veo_route_and_naming():
     r = (ROOT / "README.md").read_text()
-    assert "audio-video-<model>" in r and "audio-video-veo" in r and "not wired" in r.lower()
+    assert "audio-video-<model>" in r and "audio-video-veo" in r and "av_veo_generate" in r

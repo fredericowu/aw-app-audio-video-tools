@@ -1,6 +1,6 @@
 # aw-app-audio-video-tools
 
-Tier-1 in-process aw-workspace app: 15 `av_*` MCP tools around a pinned static ffmpeg 7.0.2
+Tier-1 in-process aw-workspace app: 18 `av_*` MCP tools around a pinned static ffmpeg 7.0.2
 (probe, transcode, extract audio, mux, trim, concat, scale/crop, overlay and keying, frames
 extract and assemble, non-ML background replace) with detached, pollable jobs.
 
@@ -13,19 +13,27 @@ extract and assemble, non-ML background replace) with detached, pollable jobs.
 - Jobs: state on disk under `$AW_WORKSPACE_HOME/data/audio-video-tools/jobs/<id>/`; see
   `skills/aw-audio-video-tools/SKILL.md` for the tool reference.
 - Skills: `aw-audio-video-tools` (tool reference) and `aw-google-flow` (generating Veo video in Google Flow, then keying it with these tools; `skills/aw-google-flow/SKILL.md`).
-- Agents (`contributes.agents`, seeded once at install, never overwritten): `audio-video` (default, ffmpeg-only work) and `audio-video-matting` (recommends RVM or MODNet on the original video; other matting models are the user's choice). Both use the `audio-video-tools-config` agent config, whose only MCP server is the app-declared gateway profile `audio-video-tools` (the 15 `av_*` tools, nothing else); workspace access is on for `.tmp/` paths, no GitHub, no docker. System prompts: `prompts/*.md`.
+- Agents (`contributes.agents`, seeded once at install, never overwritten): `audio-video` (default, ffmpeg-only work), `audio-video-matting` (recommends RVM or MODNet on the original video; other matting models are the user's choice) and `audio-video-veo` (Veo generation). All use the `audio-video-tools-config` agent config, whose only MCP server is the app-declared gateway profile `audio-video-tools` (the 18 `av_*` tools, nothing else); workspace access is on for `.tmp/` paths, no GitHub, no docker. System prompts: `prompts/*.md`.
 - Tests: `python -m pytest tests` (real ffmpeg, installed by the test session when missing).
 - ffmpeg licence: GPL. The upstream licence text and source pointer ship inside each mirrored archive.
 
-## Agent naming and the Veo extension point
+## Veo generation (Gemini API) and the `audio-video-veo` agent
 
-Model-specific agents are named `audio-video-<model>` (`audio-video-matting` today). An `audio-video-veo`
-agent (Google Veo generation) is **not wired**: no Veo API credential exists in this workspace, and the
-app never reads or prints one. Veo is currently reachable only through the browser recipe in the
-`aw-google-flow` skill. To add it once a credential is provisioned:
+`av_veo_generate` / `av_veo_status` / `av_veo_download` generate video with Veo through the Gemini
+API (`generativelanguage.googleapis.com`, long-running operation, polled on demand). A generation
+returns a job id; the video is downloaded to an `.mp4` under `.tmp/` or a read-write mapped folder.
+Billing is pay-per-use on the API key, separate from Google subscription credits (the Flow UI route in
+`aw-google-flow` spends those instead).
 
-1. Store the key in the workspace secret store (`aw-secrets`); never in `aw-app.json` or a prompt.
-2. Add `prompts/audio-video-veo.md` and an `audio-video-veo` entry under `contributes.agents.agents`
-   with `agent_config_slug` pointing at a config that can reach the Veo tool (a new config, or an
-   extra MCP server on this one).
-3. Extend `tests/test_agents_manifest.py` (it already checks every agent's prompt file and config).
+- **Credential**: the key is read at call time from this app's secret store, under the name in the
+  `gemini_api_key_secret` config field (default `gemini_api_key`; set it through the `gemini_api_key`
+  config field). It is never logged, returned or written, and is sent only to `*.googleapis.com`.
+  With no key every `av_veo_*` call returns `credential_not_configured` (a tool error, not a crash).
+- **Providers**: `audio_video_tools_app/providers/` holds a small registry (`submit` / `poll` / `fetch`).
+  Veo is the first provider; a cloud matting provider can register there without reshaping the tools.
+- **Agent**: `audio-video-veo` (naming convention `audio-video-<model>`) uses the same gateway
+  profile and both skills; its prompt is `prompts/audio-video-veo.md`.
+- **Reference images**: the API accepts up to 3 `referenceImages` (`referenceType: "asset"`) on Veo 3.1
+  models, with `duration_s=8`; they cannot be combined with a first-frame `input_image`. This is taken
+  from Google's published docs and was not exercised against the live API (no key yet): the request
+  shape is built in `providers/veo.py` and is the first thing to re-check with a real key.
