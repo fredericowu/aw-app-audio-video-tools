@@ -22,7 +22,8 @@
     "routes:register",
     "commands:install",
     "fs:workspace-data",
-    "net:outbound"
+    "net:outbound",
+    "agents:contribute"
   ],
   "contributes": {
     "system_clis": [
@@ -66,7 +67,31 @@
         "av_job_status",
         "av_job_cancel",
         "av_job_list"
-      ]
+      ],
+      "profiles": {
+        "audio-video-tools": {
+          "upstreams": [
+            "audio-video-tools"
+          ],
+          "tools_allow": [
+            "av_info",
+            "av_probe",
+            "av_transcode",
+            "av_extract_audio",
+            "av_mux",
+            "av_trim",
+            "av_concat",
+            "av_scale_crop",
+            "av_overlay",
+            "av_frames_extract",
+            "av_frames_to_video",
+            "av_background_replace",
+            "av_job_status",
+            "av_job_cancel",
+            "av_job_list"
+          ]
+        }
+      }
     },
     "skills": [
       {
@@ -79,7 +104,75 @@
         "path": "skills/aw-google-flow/SKILL.md",
         "description": "Generate video with Google Flow (Veo) through the shared Kali Playwright browser, then key or composite the result with the av_* tools. UI recipe, prompt rules, green-screen then key technique and failure modes. Read when asked to make a Veo/Flow video, replace a video background, or put a person from a reference into a new scene."
       }
-    ]
+    ],
+    "agents": {
+      "agent_configs": [
+        {
+          "slug": "audio-video-tools-config",
+          "name": "Audio & Video Tools",
+          "description": "Only this app's av_* MCP tools, through the app-declared 'audio-video-tools' gateway profile. Workspace access is on because inputs and outputs live under .tmp/. No GitHub or docker access.",
+          "mcp_servers": [
+            {
+              "name": "audio-video-tools",
+              "server": "aw-gateway",
+              "profile": "audio-video-tools"
+            }
+          ],
+          "permissions": {
+            "workspace_access": true,
+            "tmp_access": true,
+            "share_network": false,
+            "verbose_replies": false
+          }
+        }
+      ],
+      "agents": [
+        {
+          "slug": "audio-video",
+          "name": "Audio & Video",
+          "description": "Default audio/video agent. ffmpeg-only work through the av_* tools: probe, transcode, trim, concat, mux, overlay, key and non-ML background replace.",
+          "system_prompt_file": "prompts/audio-video.md",
+          "model_slug": "claude-runner-sonnet",
+          "workspace": "aw",
+          "agent_config_slug": "audio-video-tools-config",
+          "capabilities": "ffmpeg media processing over files under the workspace .tmp/ and mapped folders.",
+          "use_cases": [
+            "probe a media file",
+            "transcode, trim or concat clips",
+            "mux audio onto a video",
+            "key a green screen over a new background"
+          ],
+          "skill_slugs": [
+            "aw-audio-video-tools",
+            "aw-google-flow"
+          ],
+          "disable_harness_tools": true,
+          "icon": "film",
+          "color": "#38bdf8"
+        },
+        {
+          "slug": "audio-video-matting",
+          "name": "Audio & Video - Matting",
+          "description": "Audio/video agent for person matting. Recommends RVM or MODNet on the original video; other matting models are options the user picks.",
+          "system_prompt_file": "prompts/audio-video-matting.md",
+          "model_slug": "claude-runner-sonnet",
+          "workspace": "aw",
+          "agent_config_slug": "audio-video-tools-config",
+          "capabilities": "Matting recommendation and the ffmpeg steps around it (frames, composite, mux).",
+          "use_cases": [
+            "replace a video background keeping the real person's pixels",
+            "extract frames for a matting model and reassemble the result"
+          ],
+          "skill_slugs": [
+            "aw-audio-video-tools",
+            "aw-google-flow"
+          ],
+          "disable_harness_tools": true,
+          "icon": "film",
+          "color": "#a78bfa"
+        }
+      ]
+    }
   },
   "config_schema": {
     "type": "object",

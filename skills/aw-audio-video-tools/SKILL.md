@@ -89,3 +89,8 @@ There is no ML here. `av_background_replace` has two non-ML methods:
   such a file elsewhere first.
 - If a tool is missing from `tools/list` right after an app update, the gateway re-checks upstreams
   every 60 s; run `aw-workspace-cli doctor`.
+
+## Agents
+
+The app seeds two agents that use these tools through the `audio-video-tools` gateway profile: `audio-video` (default, ffmpeg-only) and `audio-video-matting` (matting recommendation: RVM or MODNet on the original video; other models are the user's choice). Model-specific agents are named `audio-video-<model>`; `audio-video-veo` is not wired (no Veo credential), use the `aw-google-flow` skill instead.
+
