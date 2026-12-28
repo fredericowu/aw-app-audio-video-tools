@@ -39,7 +39,7 @@ def test_manifest_declares_both_clis_and_the_doctor_check():
     assert [c["name"] for c in MANIFEST["contributes"]["system_clis"]] == ["aw-ffmpeg", "aw-ffprobe"]
     assert MANIFEST["contributes"]["doctor"] == [{"label": "ffmpeg", "route": "/doctor/ffmpeg"}]
     assert MANIFEST["id"] == "audio-video-tools" and MANIFEST["id"] != "aw-app-template"
-    assert set(MANIFEST["permissions"]) == {"routes:register", "commands:install", "fs:workspace-data", "net:outbound"}
+    assert set(MANIFEST["permissions"]) == {"routes:register", "commands:install", "fs:workspace-data", "net:outbound", "agents:contribute"}
 
 
 def test_routes_doctor_and_mcp_transport(ws, monkeypatch):

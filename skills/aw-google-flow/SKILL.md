@@ -128,3 +128,8 @@ Check every sheet for: stray avatar or icon in the corners, any speech (open
 mouth), same woman as the reference, entrance from the requested corner,
 writing visible, background fully keyed (no green haze), bottom crop. Send the
 keyed video plus the sheet with honest notes about each.
+
+## Agents
+
+For matting the original video (the "exact pixels" row above) use the `audio-video-matting` agent; for plain ffmpeg work use `audio-video`. There is no `audio-video-veo` agent yet (no Veo API credential exists); Veo stays a manual Flow-UI recipe as described here.
+
