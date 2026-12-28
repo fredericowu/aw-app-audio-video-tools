@@ -63,3 +63,18 @@ def test_doctor_reports_missing_ffmpeg(ws, monkeypatch):
 def test_doctor_reports_silent_ffmpeg(ws, monkeypatch):
     monkeypatch.setattr(ffmpeg, "version", lambda: "")
     assert TestClient(routes.build_routes()).get("/doctor/ffmpeg").json()["ok"] is False
+
+
+def test_credential_reader_falls_back_to_config_when_secret_read_raises(tmp_path):
+    from audio_video_tools_app import credentials
+    ctx = _ctx(tmp_path)
+    ctx.config = {"gemini_api_key": "cfg-key"}
+    ctx.secrets.read.side_effect = KeyError("gemini_api_key")
+    asyncio.run(plugin.AudioVideoToolsPlugin().activate(ctx))
+    try:
+        assert credentials.api_key("gemini_api_key", "Gemini") == "cfg-key"
+        ctx.secrets.read.side_effect = None
+        ctx.secrets.read.return_value = "secret-key"
+        assert credentials.api_key("gemini_api_key", "Gemini") == "secret-key"
+    finally:
+        credentials.set_reader(None)
